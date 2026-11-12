@@ -18,6 +18,7 @@
  */
 
 import { inspectEnvironment, renderEnvironmentReport } from '../lib/environment.js'
+import { resolveReaInvocation } from '../lib/rea-invocation.js'
 
 const USAGE = `逆向模式 · 环境自检
 
@@ -26,8 +27,9 @@ const USAGE = `逆向模式 · 环境自检
 选项：
   --json               以 JSON 输出报告（便于脚本消费）
   --local              只用本地快速探测，不运行 rea doctor（离线/最快）
-  --runner <命令>      启动 REA 的包运行器（默认：npx）
-  --version <版本>     rea-agents 版本（默认：6.4.0）
+  --runner <命令>      启动 REA 的方式（默认：auto，优先使用 PATH 上已装的 rea）
+  --version <版本>     rea-agents 版本（默认：auto；PATH 上有 rea 时用它的版本，
+                       否则 npx 拉取最新版。显式写版本会固定走 npx）
   --timeout <毫秒>     rea doctor 的预算（默认：60000）
   --strict             当没有可用的原生分析引擎时以退出码 1 结束
   -h, --help           显示本帮助
@@ -48,8 +50,8 @@ function parseArgs(argv) {
     json: false,
     local: false,
     strict: false,
-    runner: 'npx',
-    version: '6.4.0',
+    runner: 'auto',
+    version: 'auto',
     timeoutMs: 60_000,
     help: false,
   }
@@ -108,9 +110,11 @@ async function main() {
     return
   }
 
+  const rea = await resolveReaInvocation({ runner: options.runner, version: options.version })
+  for (const warning of rea.warnings) process.stderr.write(`warning: ${warning}\n`)
+
   const report = await inspectEnvironment({
-    runner: options.runner,
-    version: options.version,
+    rea,
     timeoutMs: options.timeoutMs,
     forceLocal: options.local,
   })

@@ -3,6 +3,31 @@
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.7] - 2026-11-28
+
+### Fixed
+
+- **REA 版本被焊死，一台机器上出现两份不同版本的 REA。** 0.3.5 及以前，预设行写死
+  `version: '6.4.0'`，启动命令固定为 `npx -y rea-agents@6.4.0 mcp`。用户已经全局安装的
+  `rea-agents`（例如 6.9.0）与 npx 拉取的那一份互不相干：两份 REA、两个版本，工具名与
+  schema 还可能不一致；模式提示里的终端兜底命令又写死 `npx -y rea-agents@latest`，
+  与桥接正在使用的版本自相矛盾。
+- **`runner` / `version` 的解析**集中到新增的 `lib/rea-invocation.js`：默认
+  `runner: auto` 优先启动 `PATH` 上已安装的 `rea`（其次 `rea-agents`），只有找不到时才
+  回退到 `npx -y rea-agents@latest`；`version: auto` 跟随实际启动的那一份并用
+  `rea --version` 探测，启动日志打印 `REA launch resolved to … (source=…, version=…)`。
+  显式写死版本仍然支持，但会改走 npx，避免“写死版本”与“使用已装版本”两套语义混用。
+  含路径的 `runner` 直接作为可执行文件启动；原先的“包运行器”语义（如 `pnpm`）保持不变。
+- **模式提示与 `rea doctor` 自检跟随同一个 REA**：`lib/guidance.js` 的终端兜底命令改成
+  实际解析出的 CLI，`lib/environment.js` 的 doctor 调用复用同一份 command/args，不再固定
+  拼 `npx -y rea-agents@<version>`。
+- 预设行改为 `version: auto` + `runner: auto`，注释说明何时才应显式固定版本；预设快照
+  基于 0.3.6（DSH `0.2.2-rc.3`）的 `standard` 24 行 + 唯一 `rea-bridge` 行。
+- 新增 `test/invocation.test.mjs`；`test/bridge.test.mjs` / `test/preset.test.mjs` /
+  `test/environment.test.mjs` 随新签名更新。`scripts/doctor.mjs` 的 `--runner` / `--version`
+  默认值改为 `auto`。
+
+
 ## [0.3.6] - 2026-11-16
 
 适配 **DeepSeek Harness `0.2.2-rc.3`**（原为 `0.2.2-rc.1`）。
