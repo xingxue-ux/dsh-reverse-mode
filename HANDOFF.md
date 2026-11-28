@@ -375,6 +375,16 @@ preset 4 + cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时�
     标准工具箱没有 `$ref` 而正常）。修法：`lib/schema.js` 的 `inlineSchemaRefs()` 在注册前
     内联；**官方桥无法内联**，所以预设默认 `bridge: builtin`。以后若新增带 `$ref` 的工具源，
     必须走内置桥或先在注册前内联。若上游修好投影（保留 `$defs` 或内联），可把默认桥切回官方。
+18. **工具 schema 的 provider 正则陷阱（2026-11-28 修复）**：REA 6.9 把"路径必须是
+    合法 Unicode"写成 JS 正则 `^[^\uD800-\uDFFF]*$`，JSON Schema 原样携带 `\uXXXX` 转义。
+    DeepSeek 的 `pattern` 校验用非 ECMAScript 引擎，直接报
+    `Invalid schema for function 'rea__binary_session': "…" is not a "regex"` 并失败整个请求。
+    6.4.0 没有这个 pattern，所以"版本不再焊死、跟随已装 REA"后才暴露。修复：`lib/schema.js`
+    新增 `sanitizeSchemaForModel()`，在注册前移除含 `\uXXXX` 转义的 `pattern`（6.9 实测为 `\uD800`–`\uDFFF`）
+    （`patternProperties` 键同理、空的 `allOf` 分支会被剪掉），统计后汇总 warn；REA 仍会
+    在服务端校验参数。**官方桥无法做这个处理**（它自己注册 raw schema），预设默认 builtin
+    不受影响。以后出现同类 provider 报错，先看启动日志里有没有 `dropped N provider-incompatible
+    schema pattern(s)`。
 
 ---
 

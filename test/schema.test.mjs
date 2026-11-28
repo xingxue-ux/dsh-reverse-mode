@@ -11,7 +11,7 @@
 
 import assert from 'node:assert/strict'
 
-import { hasRefs, inlineSchemaRefs } from '../lib/schema.js'
+import { hasRefs, inlineSchemaRefs, sanitizeSchemaForModel } from '../lib/schema.js'
 
 let failures = 0
 /**
@@ -137,6 +137,108 @@ test('does not mutate the input', () => {
   const snapshot = JSON.parse(JSON.stringify(schema))
   inlineSchemaRefs(schema)
   assert.deepEqual(schema, snapshot)
+})
+
+
+// ---------------------------------------------------------------------------
+// Provider-compatible patterns (REA 6.9 ships a JS-only `\uD800` escape that
+// DeepSeek's regex engine rejects with `… is not a "regex"` and fails the
+// whole request)
+// ---------------------------------------------------------------------------
+
+test('drops the JS-only surrogate pattern but keeps sibling allOf branches', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      expected_server_path: {
+        type: 'string',
+        minLength: 1,
+        allOf: [
+          { pattern: '^[^\\x00]*$' },
+          { pattern: '^[^\\uD800-\\uDFFF]*$' },
+          { pattern: '^\\/' },
+        ],
+      },
+    },
+  }
+  const stats = { droppedPatterns: 0 }
+  const out = sanitizeSchemaForModel(schema, stats)
+  assert.equal(stats.droppedPatterns, 1)
+  assert.deepEqual(out.properties.expected_server_path.allOf, [
+    { pattern: '^[^\\x00]*$' },
+    { pattern: '^\\/' },
+  ])
+  assert.equal(out.properties.expected_server_path.minLength, 1, 'sibling keys survive')
+})
+
+test('keeps ordinary regex patterns untouched', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      digest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      path: { type: 'string', pattern: '^[^\\x00]*$' },
+    },
+  }
+  const snapshot = JSON.parse(JSON.stringify(schema))
+  const stats = { droppedPatterns: 0 }
+  assert.deepEqual(sanitizeSchemaForModel(schema, stats), schema)
+  assert.equal(stats.droppedPatterns, 0)
+  assert.deepEqual(schema, snapshot, 'the input is never mutated')
+})
+
+test('drops any \\uXXXX escape, not only the observed surrogate range', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      lower: { type: 'string', pattern: '^\\u1234$' },
+      upper: { type: 'string', pattern: '^[^\\uFFFF]*$' },
+      literalU: { type: 'string', pattern: '^\\x75$' },
+    },
+  }
+  const stats = { droppedPatterns: 0 }
+  const out = sanitizeSchemaForModel(schema, stats)
+  assert.equal(stats.droppedPatterns, 2)
+  assert.equal(out.properties.lower.pattern, undefined)
+  assert.equal(out.properties.upper.pattern, undefined)
+  assert.equal(out.properties.literalU.pattern, '^\\x75$', 'hex escapes stay')
+})
+
+test('sanitizes nested arrays and objects, including patternProperties', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      list: {
+        type: 'array',
+        items: { type: 'string', pattern: '^[^\\ud800-\\udfff]*$' },
+      },
+      map: {
+        type: 'object',
+        patternProperties: {
+          '^[^\\uDFFF]*$': { type: 'string' },
+          '^ok-[a-z]+$': { type: 'string', pattern: '^[^\\uD800-\\uDFFF]*$' },
+        },
+      },
+    },
+  }
+  const stats = { droppedPatterns: 0 }
+  const out = sanitizeSchemaForModel(schema, stats)
+  assert.equal(stats.droppedPatterns, 3, 'nested pattern + bad patternProperties key + nested value')
+  assert.equal(out.properties.list.items.pattern, undefined)
+  assert.deepEqual(Object.keys(out.properties.map.patternProperties), ['^ok-[a-z]+$'])
+  assert.equal(out.properties.map.patternProperties['^ok-[a-z]+$'].pattern, undefined)
+})
+
+test('counts every dropped pattern across a catalog', () => {
+  const stats = { droppedPatterns: 0 }
+  const tool = {
+    type: 'object',
+    properties: {
+      a: { type: 'string', allOf: [{ pattern: '^[^\\uD800-\\uDFFF]*$' }] },
+      b: { type: 'string', allOf: [{ pattern: '^[^\\uDFFF]*$' }, { pattern: '^[^\\uD800]*$' }] },
+    },
+  }
+  sanitizeSchemaForModel(tool, stats)
+  assert.equal(stats.droppedPatterns, 3)
 })
 
 process.stdout.write(failures === 0 ? '\nall tests passed\n' : `\n${String(failures)} test(s) failed\n`)

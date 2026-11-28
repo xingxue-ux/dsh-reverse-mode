@@ -23,6 +23,13 @@
   拼 `npx -y rea-agents@<version>`。
 - 预设行改为 `version: auto` + `runner: auto`，注释说明何时才应显式固定版本；预设快照
   基于 0.3.6（DSH `0.2.2-rc.3`）的 `standard` 24 行 + 唯一 `rea-bridge` 行。
+- **provider 正则兼容**：REA 6.9 的本地路径 `pattern` 使用 JS 专有的 `\uXXXX` 转义
+  （实测为 `\uD800-\uDFFF`），DeepSeek 等用非 ECMAScript 引擎校验 `pattern` 的 provider 会返回
+  `Invalid schema for function 'rea__binary_session': "^[^\\uD800-\\uDFFF]*$" is not a "regex"`
+  并拒绝整个请求（沿用 6.4.0 时没有这个 pattern，所以"跟随已装 REA"后才会撞上）。内置桥现在在
+  注册前用 `sanitizeSchemaForModel()` 移除含 `\uXXXX` 转义的 `pattern`（保留同一 schema 的其余约束与兄弟
+  `allOf` 分支），并汇总告警（实测 6.9.0：255 个工具中 15 个 pattern / 14 个工具）；REA 仍会
+  在服务端校验参数。官方桥原样注册 schema，仍可能触发同类问题。
 - 新增 `test/invocation.test.mjs`；`test/bridge.test.mjs` / `test/preset.test.mjs` /
   `test/environment.test.mjs` 随新签名更新。`scripts/doctor.mjs` 的 `--runner` / `--version`
   默认值改为 `auto`。

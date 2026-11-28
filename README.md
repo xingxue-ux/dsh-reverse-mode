@@ -179,6 +179,7 @@ node test/read-session-log.mjs ~/.dsh/sessions/<workspace>/<session-id>/session.
 - 预设的子插件列表是**完全替换式**的：本文件的列表是标准预设的快照，DSH 升级后若标准预设新增插件，需要手动同步过来。
 - REA 自身可能提示结果超出 stdio 传输预算，此时用 `export_evidence_bundle` 或 REA CLI 取回：`rea <command>`（与桥接使用的是同一份 REA；工具前缀依桥而定：官方桥 `mcp__rea__`，内置桥 `rea__`）。
 - 工具名与**实际运行的 REA 版本**绑定；默认不再固定版本，内置桥下未知名字只告警并跳过，官方桥下工具表由 REA 的 `tools/list` 决定。
+- **provider 正则兼容**：REA 6.9 的部分路径 `pattern` 使用 JS 专有的 `\uXXXX` 转义，DeepSeek 等 provider 的 regex 引擎会报 `"…" is not a "regex"` 并拒绝整个请求。内置桥在注册前移除这类单个 `pattern`（其余约束保留，REA 仍会校验参数），并在日志里汇总告警；官方桥原样注册，可能仍触发。
 
 ## 迭代这个包
 
