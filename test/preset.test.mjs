@@ -106,7 +106,12 @@ test('the child list is standard plus one REA bridge row', () => {
     'the built-in bridge inlines REA $defs/$ref schemas; the official one cannot',
   )
   assert.equal(bridge.config.tools, 'all', 'the reverse preset ships the full REA catalog')
-  assert.equal(bridge.config.version, '6.4.0')
+  assert.equal(
+    bridge.config.version,
+    'auto',
+    'no REA version is welded in; the bridge uses the REA installed on PATH',
+  )
+  assert.equal(bridge.config.runner, 'auto', 'PATH is the resolver default')
   assert.equal(bridge.config.toolCallTimeoutMs, 300_000)
 })
 

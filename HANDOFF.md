@@ -4,7 +4,7 @@
 判断改动是否生效、在真机上验证、并决定后续路线。
 
 - 仓库：`dsh-reverse-mode`（开源，MIT，见 `NOTICE.md` 溯源）
-- 版本：`0.3.6`，变更记录见 [CHANGELOG.md](CHANGELOG.md)
+- 版本：`0.3.7`，变更记录见 [CHANGELOG.md](CHANGELOG.md)
 - 唯一的现实使用场景：**DeepSeek Harness（DSH）** 的 `web` profile，预设「逆向模式」
 
 ---
@@ -40,7 +40,7 @@ sampling 且更需要官方桥的能力，可显式设 `bridge: official`。两�
   的 scope 内**注册，其它预设零开销——**即使现在用官方桥也一样**（官方桥的 `serverName`
   是 per-scope 预留的，`inject` 只有 `tools`，可作预设子插件挂载）。
 - 不注册任何宿主级（profile 顶层）插件行，`cordis.patch.yml` 只有一条 `insert` 预设声明。
-- 不包含 REA 源码，也不含任何反编译引擎；REA 在运行时经 `npx` 拉起。
+- 不包含 REA 源码，也不含任何反编译引擎；REA 在运行时拉起（0.3.6 起优先用 `PATH` 上已装的 `rea`，找不到才经 `npx`，见第 6 节「REA 的解析」）。
 - 不是安全沙箱。REA 与目标程序都以当前用户身份运行。
 
 ---
@@ -142,7 +142,7 @@ profile boot
                       │
                       ├── 'official'（预设默认：bridge=official, tools=all）
                       │    ├─ ctx.plugin(@deepseek-ai/dsh-mcp-client, { transport:'stdio',
-                      │    │     serverName:'rea', command:'npx', args:['-y','rea-agents@6.4.0','mcp'],
+                      │    │     serverName:'rea', command:<resolved>, args:[…,'mcp'],
                       │    │     env: config.env, reconnect:{enabled:false} })
                       │    │    ├─ 官方桥先起 probe 进程、再起 serve 进程（npx 冷启动 ×2）
                       │    │    ├─ SDK 分页 tools/list → ctx.tools.register(`mcp__rea__<name>`, …)
@@ -150,13 +150,13 @@ profile boot
                       │    └─ failOnStartupError 时 await fiber（否则后台挂载 + 失败只记 error）
                       │
                       └── 'builtin'（层级/数组筛选，或官方桥解析不到）
-                           └─ spawn `npx -y rea-agents@6.4.0 mcp`（stdio，JSON-RPC 换行分帧）
+                           └─ spawn `<resolved REA> mcp`（stdio，JSON-RPC 换行分帧）
                                 ├─ initialize / notifications/initialized
                                 ├─ tools/list（游标分页）→ 与 TIERS[tools] 求交集
                                 └─ ctx.tools.register(`rea__<name>`, { parameters, output.render, timeoutMs })
 
 两条桥都会（非阻塞）做一次环境自检 checkEnvironment()（默认开）
-  └─ spawn `npx -y rea-agents@6.4.0 doctor --format json --filter-output …`
+  └─ spawn `<resolved REA> doctor --format json --filter-output …`
        ├─ 成功 → 投影为 Hopper/Ghidra/IDA 判定 → 写日志 + 供模式提示读取
        └─ 失败 → 本地零依赖探测（env 变量 + 常见路径），标注来源
 
@@ -181,15 +181,32 @@ profile boot
 | `enabled` | `true` | `false` 时不注册工具、不拉 REA 进程 |
 | `bridge` | `'auto'` | `auto` / `official` / `builtin`。`auto` 只在 `tools: all`/`null` 时选官方桥（官方桥无 allow-list，配层级会把 9 个工具放大到 170） |
 | `tools` | `'entry'`（**预设行预置 `all`**） | **只对内置桥生效**：`entry`(9) / `navigate`(**30**) / `analyze`(17) / 显式名字数组 / `'all'` 或 `null`(170)。官方桥下该值被忽略并告警 |
-| `version` | `'6.4.0'` | 固定 `rea-agents` 版本；工具名与 schema 与之绑定 |
-| `runner` | `'npx'` | 启动 REA 的包运行器（两条桥都用） |
+| `version` | `'auto'` | 跟随实际启动的那一份 REA；显式写死（如 `'6.4.0'`）会改走 npx，保证可复现但可能产生第二份 REA |
+| `runner` | `'auto'` | `auto` / `path` / `npx` / 含路径的可执行文件；`auto` 优先 `PATH` 上的 `rea`，找不到才 `npx -y rea-agents@latest`。见下方「REA 的解析」 |
 | `env` | `{}` | 追加给 REA 子进程的环境变量（分析引擎就走这里：`GHIDRA_INSTALL_DIR`、`HOPPER_LAUNCHER_PATH`、`REA_IDA_MCP_CONFIG`，以及 `REA_ANALYSIS_PROVIDER` 等）。**官方桥下继承环境已被清理**（丢弃 `*KEY*/*PASSWORD*/*SECRET*/*TOKEN*` 与 `DSH_*`），只有这里显式写的才会传下去 |
 | `toolCallTimeoutMs` | `300000` | 单次工具调用超时 |
-| `startupTimeoutMs` | `120000` | 内置桥：`npx` 下载 + 握手 + `tools/list` 的总预算（官方桥用 SDK 自己的超时） |
+| `startupTimeoutMs` | `120000` | 内置桥：启动（含可能的 `npx` 下载）+ 握手 + `tools/list` 的总预算（官方桥用 SDK 自己的超时） |
 | `guidance` | `true` | 是否注册模式提示段 |
 | `checkEnvironment` | `true` | REA 连接成功后调用一次 REA 的 `doctor` 做只读环境自检；无引擎时写 warn 并把「环境自检」段并入模式提示，就绪时只记 info |
-| `environmentCheckTimeoutMs` | `60000` | 环境自检（含 `npx` 冷启动）的预算；超时只影响这条报告，不影响桥接 |
+| `environmentCheckTimeoutMs` | `60000` | 环境自检（含首次启动/`npx` 冷启动）的预算；超时只影响这条报告，不影响桥接 |
 | `failOnStartupError` | `false` | `true` 时 REA 起不来会拒绝激活该行（官方桥下会 `await fiber`）；默认静默降级为"没有 REA 工具"（只在宿主日志留 error） |
+
+### REA 的解析（0.3.6 起）
+
+`lib/rea-invocation.js` 是唯一决定“启动哪个 REA”的地方，两条桥和 `doctor` 自检共用它的结果：
+
+- `runner: auto`（默认）：`PATH` 里依次找 `rea`、`rea-agents`；找到就**直接启动它**（不经
+  npx）。找不到才回退 `npx -y rea-agents@latest`；
+- `runner: path`：只允许 `PATH` 上的 REA，缺失时告警、不静默下载；
+- `runner: npx`：强制 npx；
+- `runner: <含路径>`：当作 REA 可执行文件直接启动；
+- `version: auto`（默认）：跟随实际启动的那一份，PATH 启动时跑一次 `rea --version` 探测；
+- `version: '<semver>'`：显式固定版本，**会改走 npx**（可复现优先）。
+
+启动日志每次都会打印 `dsh-rea: REA launch resolved to … (source=path, version=6.9.0)`；模式提示
+里的终端兜底命令也改成实际解析出的 CLI。因此排查“机器上出现了两份 REA”时：先看这条日志，
+再用 `which -a rea rea-agents` 与 `ls ~/.npm/_npx/*/node_modules/rea-agents/package.json` 对照；
+0.3.5 遗留的 npx 缓存可以手动删掉，新代码不会再喂它。
 
 **分析引擎（可选，用户自备）**：Hopper / Ghidra / IDA 只影响原生二进制的伪代码、反编译与
 交叉引用；归档、安装包、JS/Electron、托管程序集分析不需要任何引擎。REA 读取的变量分别是
@@ -215,7 +232,7 @@ output schema 从不进入模型请求。上游 `verification/schema-measurement
 模型可见字节。
 
 工具 schema 会进入**每一次**模型请求，所以档位是纯成本决策；深挖能力随时可用 REA CLI
-拿到而不占上下文：`npx -y rea-agents@latest <command>`。
+拿到而不占上下文：实际解析出的 REA CLI（默认就是 `PATH` 上的 `rea`，见第 6 节）。
 
 ---
 
@@ -229,12 +246,12 @@ npm run test:live     # 连真 REA，报告注册数量与 schema 体积（需�
 npm run session:log -- <session.v4.jsonl.zstd> --tools   # 事后核查某个会话
 ```
 
-`npm run doctor` 默认经配置的 runner 调用 `rea-agents@<version> doctor --format json`，失败时
+`npm run doctor` 先解析 REA（默认 `PATH` 上的 `rea`，找不到才 `npx -y rea-agents@latest`），再调用它的 `doctor --format json`，失败时
 退回本地探测并**标注来源**；`--local` 直接走本地探测（离线、最快）。两者都不安装任何东西，
 需要引擎时按输出的 `env` 片段改 preset 行即可。
 
-`npm test` 当前 **51 例**：bridge 11 + schema 9 + environment 11 + official-bridge 13 + preset 4 +
-cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip）。
+`npm test` 当前 **61 例**：invocation 10 + bridge 11 + schema 9 + environment 11 + official-bridge 13 +
+preset 4 + cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip）。
 
 **改动生效规则（本 profile 的硬约束）**：
 
@@ -248,7 +265,7 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
 **怎么判断线上真的生效**（按证据强度递增）：
 
 1. `ps -eo pid,ppid,cmd | grep -E 'rea-agents|\.bin/rea'` → 应看到 harness 的子进程
-   `npm exec rea-agents@<version> mcp` 与其 node 子进程；没有则说明预设没挂载或 REA 没起来。
+   解析出的 REA 子进程（`rea mcp`，或兜底时的 `npm exec rea-agents@<version> mcp`）；没有则说明预设没挂载或 REA 没起来。
 2. `npm run session:log -- <日志> --tools` → 输出该会话**真实绑定**的预设与 REA 工具定义数。
 3. 宿主终端日志（`dsh web` 的 stdout）里应依次有：
    - `dsh-rea: bridge=official (…, serverName=rea, namespace=mcp__rea__) resolved from <路径>`
@@ -319,7 +336,7 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
     （例如 Hopper 装在自编路径且没有设变量、Ghidra 装了变量却指向软链）。报告会标注
     `检查来源：本地快速探测`；联网后应跑一次完整的 `npm run doctor` 复核。
 12. **自检的额外子进程成本**：每次预设挂载（每个逆向会话、每次 HMR 重组）会在 REA 连接
-    成功后再拉起一次短的 `npx … doctor`。它复用 npx 缓存、只读、不装东西，并由
+    成功后再拉起一次短的 `npx … doctor`。它复用同一份 REA（或兜底时的 npx 缓存）、只读、不装东西，并由
     `checkEnvironment: false` 关闭；teardown 会 `AbortController.abort()` 掉未完成的探测。
 13. **⚠ 上游已换代（v0.2.0），本 fork 停留在 v0.1 形态**：上游 `master` 现在
     （2026-10-13 核对）是 `dsh-rea@0.2.0`，它**移除了 tier 目录与筛选桥**：
@@ -358,6 +375,16 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
     标准工具箱没有 `$ref` 而正常）。修法：`lib/schema.js` 的 `inlineSchemaRefs()` 在注册前
     内联；**官方桥无法内联**，所以预设默认 `bridge: builtin`。以后若新增带 `$ref` 的工具源，
     必须走内置桥或先在注册前内联。若上游修好投影（保留 `$defs` 或内联），可把默认桥切回官方。
+18. **工具 schema 的 provider 正则陷阱（2026-11-28 修复）**：REA 6.9 把"路径必须是
+    合法 Unicode"写成 JS 正则 `^[^\uD800-\uDFFF]*$`，JSON Schema 原样携带 `\uXXXX` 转义。
+    DeepSeek 的 `pattern` 校验用非 ECMAScript 引擎，直接报
+    `Invalid schema for function 'rea__binary_session': "…" is not a "regex"` 并失败整个请求。
+    6.4.0 没有这个 pattern，所以"版本不再焊死、跟随已装 REA"后才暴露。修复：`lib/schema.js`
+    新增 `sanitizeSchemaForModel()`，在注册前移除含 `\uXXXX` 转义的 `pattern`（6.9 实测为 `\uD800`–`\uDFFF`）
+    （`patternProperties` 键同理、空的 `allOf` 分支会被剪掉），统计后汇总 warn；REA 仍会
+    在服务端校验参数。**官方桥无法做这个处理**（它自己注册 raw schema），预设默认 builtin
+    不受影响。以后出现同类 provider 报错，先看启动日志里有没有 `dropped N provider-incompatible
+    schema pattern(s)`。
 
 ---
 
@@ -514,8 +541,7 @@ GH="/mnt/c/Program Files/GitHub CLI/gh.exe"   # gh 2.97.0
 - 隔离（结构化口径）：该会话 `system/message` 含模式提示段 1 次、REA 工具定义 9 个；
   同期 5 个 `standard` 会话两者均为 **0**（同一时期当前会话 `session-f68de863…`：
   提示段 0、工具定义 0）
-- 进程：harness `dsh web` 的子进程 `npm exec rea-agents@6.4.0 mcp` →
-  `node ~/.npm/_npx/*/node_modules/.bin/rea mcp`；验证用临时实例 dispose 后无残留
+- 进程：harness `dsh web` 的子进程是解析出的 REA（本机为 `~/.nvm/.../bin/rea mcp`；无 PATH 安装时才是 `npm exec rea-agents@<version> mcp`）；验证用临时实例 dispose 后无残留
 - 离线量化：`npm run test:live` → `registered 9/170 REA tools (5%, ~98k schema bytes)`，
   注册项与 `ENTRY_TOOLS` 集合逐一相同
 

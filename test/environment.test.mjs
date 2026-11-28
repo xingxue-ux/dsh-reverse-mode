@@ -29,6 +29,27 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const cli = join(root, 'scripts', 'doctor.mjs')
 
+/**
+ * Build the resolved-launch shape `inspectEnvironment` consumes: a path runner
+ * is used as-is, a bare name is treated as an npx-style package runner.
+ *
+ * @param runner - Executable or package runner.
+ * @param version - `version` config value.
+ * @returns the invocation object.
+ */
+function fakeRea(runner, version = 'auto') {
+  const direct = runner.includes('/') || runner.includes('\\')
+  const selector = version === 'auto' ? 'latest' : version
+  return {
+    source: direct ? 'command' : 'npx',
+    command: runner,
+    args: direct ? [] : ['-y', `rea-agents@${selector}`],
+    version: version === 'auto' ? null : version,
+    versionLabel: selector,
+    cliCommand: direct ? runner : `npx -y rea-agents@${selector}`,
+  }
+}
+
 let failures = 0
 /**
  * @param name - Test name.
@@ -292,6 +313,7 @@ const NO_ENGINE_ENV = Object.freeze({
 
 await test('the report names each engine and how to wire one in', async () => {
   const report = await inspectEnvironment({
+    rea: fakeRea('npx'),
     forceLocal: true,
     env: NO_ENGINE_ENV,
     platform: 'linux',
@@ -311,6 +333,7 @@ await test('the report names each engine and how to wire one in', async () => {
 await test('the prompt note is silent when an engine is available', async () => {
   const ready = {
     version: '6.4.0',
+    cli: 'npx -y rea-agents@latest',
     source: 'rea-doctor',
     node: { version: '22.23.2', ok: true },
     nativeAnalysis: true,
@@ -335,7 +358,7 @@ await test('the prompt note is silent when an engine is available', async () => 
 
 await test('inspectEnvironment reads REA doctor through the configured runner', async () => {
   const shim = makeDoctorShim(healthyGhidraPayload())
-  const report = await inspectEnvironment({ runner: shim, version: '0.0.0', timeoutMs: 10_000 })
+  const report = await inspectEnvironment({ rea: fakeRea(shim, '0.0.0'), timeoutMs: 10_000 })
   assert.equal(report.source, 'rea-doctor')
   assert.equal(report.error, null)
   assert.equal(report.nativeAnalysis, true)
@@ -345,8 +368,7 @@ await test('inspectEnvironment reads REA doctor through the configured runner', 
 
 await test('inspectEnvironment falls back to the local probe when the runner fails', async () => {
   const report = await inspectEnvironment({
-    runner: join(tmpdir(), 'definitely-not-a-runner'),
-    version: '0.0.0',
+    rea: fakeRea(join(tmpdir(), 'definitely-not-a-runner'), '0.0.0'),
     timeoutMs: 2_000,
     env: NO_ENGINE_ENV,
     home: mkdtempSync(join(tmpdir(), 'dsh-reverse-mode-home-')),

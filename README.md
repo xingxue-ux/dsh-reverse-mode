@@ -12,8 +12,27 @@ DeepSeek Harness 的 **「逆向模式」agent 预设**：在标准工具箱之�
 Agent preset 是**每个会话独立的 Cordis 插件树**：预设里挂载的插件，其 `ctx.tools` / `ctx.systemPrompt` 注册会继承预设的 scope，因此只对使用该预设的 Agent 可见。所以「只在逆向模式触发」不需要任何运行时布尔开关：
 
 - `standard` / `ptc` / `minimal` / `cordis` 会话**完全不加载**本插件，REA 的工具 schema 一次都不会出现；
-- 选了「逆向模式」的新会话才挂载桥接行、拉起 `npx rea-agents`、注册 `mcp__rea__*`（官方桥）或 `rea__*`（内置桥）工具；
+- 选了「逆向模式」的新会话才挂载桥接行、拉起 REA、注册 `mcp__rea__*`（官方桥）或 `rea__*`（内置桥）工具；
 - 现有会话保持它们创建时的组合，切换预设只影响**新建**会话。
+
+## REA 从哪来（0.3.6 起不再焊死版本）
+
+0.3.5 及以前，`rea-agents` 的版本被写死在插件里，启动命令固定为 `npx -y rea-agents@6.4.0 mcp`。结果是：机器上通过 `npm i -g rea-agents` 装的那一份之外，`npx` 缓存里又出现一份**不同版本**的 REA —— 一机两套 REA，工具名与 schema 还可能不一致。
+
+0.3.6 起改为**优先使用 PATH 上已装的 REA**，`npx` 只在找不到时兜底：
+
+| 配置 | 行为 |
+|---|---|
+| `runner: auto`（默认） | 在 `PATH` 里依次找 `rea`、`rea-agents`；找到就直接启动它（不再经 `npx`）。找不到才 `npx -y rea-agents@latest mcp` |
+| `runner: path` | 只允许 PATH 上的 REA；找不到时告警，不静默下载 |
+| `runner: npx` | 强制经 npx 启动 |
+| `runner: <含路径的值>` | 当作 REA 可执行文件直接启动（不经 npx） |
+| `version: auto`（默认） | 跟随实际启动的那一份 REA；PATH 启动时用 `rea --version` 探测并在日志里报出 |
+| `version: '6.4.0'` | 显式固定版本：**改走 npx**（可复现优先，可能重新产生第二份 REA） |
+
+模式提示里的“终端兜底命令”也跟随实际解析结果，不再固定写 `npx -y rea-agents@latest`，所以模型在终端里跑的就是桥接正在用的那一份 REA。启动日志会打印一行 `dsh-rea: REA launch resolved to … (source=path, version=6.9.0)`，排查时先看它。
+
+⚠ 跟着已装 REA 走，也意味着**工具目录随 REA 版本变化**：6.9.0 的目录已是 255 个工具（预设的 `tools: all` 会全量注册，比 6.4.0 时代更大）。要稳定上下文成本，把预设行改成 `tools: entry`（9 个）或 `navigate`/`analyze` 层级。
 
 ## 用哪个桥
 
@@ -91,7 +110,7 @@ node scripts/doctor.mjs --local  # 不启动子进程，离线最快
 
 它先调用 REA 自带的 `rea doctor`（权威、与 `version` 绑定），失败时退回本地快速探测（只读环境变量与常见安装路径），并标明结论来自哪一侧。报告分两部分：
 
-- **必需**：Node 版本、REA 能否经 `npx` 拉起；归档 / 安装包 / JavaScript / Electron / 托管程序集分析**不需要**分析引擎。
+- **必需**：Node 版本、REA 能否拉起（优先 PATH 上已装的 `rea`，否则 `npx`）；归档 / 安装包 / JavaScript / Electron / 托管程序集分析**不需要**分析引擎。
 - **原生二进制深挖（可选引擎）**：Hopper / Ghidra / IDA 的现状、解锁的能力与安装指引。
 
 缺失引擎不会让模式不可用，只影响原生二进制的伪代码、反编译与交叉引用；把引擎接进来只需在 `rea-bridge` 行加 `env`（改完重载即生效，无需重启）：
@@ -117,11 +136,11 @@ node scripts/doctor.mjs --local  # 不启动子进程，离线最快
 | `enabled` | `true` | 设为 `false` 时保留挂载但不注册工具、不拉 REA 进程 |
 | `bridge` | `'auto'` | `auto` / `official` / `builtin`；见上节。`auto` 只在 `tools: all`/`null` 时用官方桥 |
 | `tools` | `'entry'` | 层级名 `entry`(9) / `navigate`(30) / `analyze`(17)、REA 工具名数组，或 `'all'` / `null` 表示全量。**只有在内置桥下才生效**：官方桥没有 allow-list，会注册全部 ~170 个（~10.9 万 token/次）；预设行现在预置 `all` + `builtin` |
-| `version` | `'6.4.0'` | 固定的 `rea-agents` 版本，保证工具名与 schema 稳定 |
-| `runner` | `'npx'` | 启动 REA 的包运行器（两条桥都用它） |
+| `version` | `'auto'` | 默认跟随实际启动的那一份 REA；写死版本（如 `'6.4.0'`）会显式改走 npx，保证可复现但可能产生第二份 REA |
+| `runner` | `'auto'` | `auto` / `path` / `npx` / 含路径的可执行文件；`auto` 优先 PATH 上的 `rea`，找不到才 npx。见「REA 从哪来」 |
 | `env` | `{}` | 追加给 REA 子进程的环境变量（如 `REA_ANALYSIS_PROVIDER`） |
 | `toolCallTimeoutMs` | `300000` | 单次工具调用超时；原生分析可能很慢 |
-| `startupTimeoutMs` | `120000` | 首次 `npx` 下载 + `initialize` 握手 + `tools/list` 的预算 |
+| `startupTimeoutMs` | `120000` | 首次启动（含可能的 `npx` 下载）+ `initialize` 握手 + `tools/list` 的预算 |
 | `guidance` | `true` | 是否注册「逆向模式」系统提示段 |
 | `checkEnvironment` | `true` | REA 连接成功后做一次环境自检（复用 REA 的 `doctor`），结果写日志并（无引擎时）并入模式提示；只读、非致命 |
 | `environmentCheckTimeoutMs` | `60000` | 单次环境自检的预算；超时只影响这条报告 |
@@ -158,8 +177,9 @@ node test/read-session-log.mjs ~/.dsh/sessions/<workspace>/<session-id>/session.
 - **官方桥 + 非 strict-tool 模型会 400**：官方桥原样注册 REA 的 `$defs`/`$ref` schema，而 pi-ai 的 legacy 投影会丢掉 `$defs`，导致悬空引用（实测 opencode-go `deepseek-flash-1017` 返回 `400 {"model":"deepseek-flash"}`）。因此预设默认 `bridge: builtin`；内置桥会在注册前内联引用。
 - **两条桥都会清理环境**：名字匹配 `KEY/PASSWORD/SECRET/TOKEN` 的继承变量与 `DSH_*` 会被丢弃，**只有**你在 `env` 里显式写下的变量会传给 REA；引擎变量（`GHIDRA_INSTALL_DIR`、`HOPPER_LAUNCHER_PATH`、`REA_IDA_MCP_CONFIG`）不属于被清理的模式，照常生效。
 - 预设的子插件列表是**完全替换式**的：本文件的列表是标准预设的快照，DSH 升级后若标准预设新增插件，需要手动同步过来。
-- REA 自身可能提示结果超出 stdio 传输预算，此时用 `export_evidence_bundle` 或 REA CLI 取回：`npx -y rea-agents@latest <command>`（工具前缀依桥而定：官方桥 `mcp__rea__`，内置桥 `rea__`）。
-- 工具名与 `version` 绑定；内置桥下未知名字只告警并跳过，官方桥下工具表由 REA 的 `tools/list` 决定。
+- REA 自身可能提示结果超出 stdio 传输预算，此时用 `export_evidence_bundle` 或 REA CLI 取回：`rea <command>`（与桥接使用的是同一份 REA；工具前缀依桥而定：官方桥 `mcp__rea__`，内置桥 `rea__`）。
+- 工具名与**实际运行的 REA 版本**绑定；默认不再固定版本，内置桥下未知名字只告警并跳过，官方桥下工具表由 REA 的 `tools/list` 决定。
+- **provider 正则兼容**：REA 6.9 的部分路径 `pattern` 使用 JS 专有的 `\uXXXX` 转义，DeepSeek 等 provider 的 regex 引擎会报 `"…" is not a "regex"` 并拒绝整个请求。内置桥在注册前移除这类单个 `pattern`（其余约束保留，REA 仍会校验参数），并在日志里汇总告警；官方桥原样注册，可能仍触发。
 
 ## 迭代这个包
 
