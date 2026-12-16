@@ -77,6 +77,14 @@ dsh plugin --profile web add 'link:/absolute/path/to/dsh-reverse-mode'
 
 插件管理器会把声明了 `dsh.bundle` 的包自动选中为 profile bundle，其 `presets/reverse.patch.yml` 随即在启动时 `insert` 出 `preset-reverse-engineering` 声明。也可以在 Web 侧边栏的 **Plugins** 页里安装同一个包名或本地路径。
 
+兼容性由 `package.json` 的 `engines.dsh` 声明（当前 `>=0.3.0-rc.2 <0.4.0-0`）：预设子插件
+列表是宿主 `standard` 预设的快照，版本不匹配时宁可让插件管理器明确拒绝，也不要挂上一个
+缺行的预设。装完想确认每一行都还解析得到：
+
+```bash
+npm run check:rows    # 逐行解析预设里的包名；桌面版用 ELECTRON_RUN_AS_NODE 跑同一脚本
+```
+
 安装后：重启或等 HMR 重载 → **新建**会话 → 在预设选择里选「逆向模式」。
 
 ### 安装后自检（环境与逆向工具）
@@ -136,6 +144,8 @@ node scripts/doctor.mjs --local  # 不启动子进程，离线最快
    - `dsh-rea: environment check: …`（无引擎时 warn，就绪时 info）；
 3. 新建一个 `standard` 会话，确认工具表里**没有**任何 `mcp__rea__` / `rea__` 前缀的工具；
 4. 想单独确认环境：`npm run doctor`（安装后自检，见上；`--strict` 可在无引擎时返回 1）。
+5. 升级 DSH 后先跑 `npm run check:rows`：它按启动器的搜索路径逐行解析预设里的包名，
+   改名/移除的行会直接点名（0.3.x 的 `tool-office` → `tool-document` 就是这样发现的）。
 
 ### 事后核查（直接读会话日志）
 
@@ -157,7 +167,7 @@ node test/read-session-log.mjs ~/.dsh/sessions/<workspace>/<session-id>/session.
 - **官方桥下 `tools` 不生效**：它会注册 REA 声明的全部 ~170 个工具（~436 kB ≈ 10.9 万 token/次）。要低成本的层级筛选，必须 `bridge: builtin`。
 - **官方桥 + 非 strict-tool 模型会 400**：官方桥原样注册 REA 的 `$defs`/`$ref` schema，而 pi-ai 的 legacy 投影会丢掉 `$defs`，导致悬空引用（实测 opencode-go `deepseek-flash-1017` 返回 `400 {"model":"deepseek-flash"}`）。因此预设默认 `bridge: builtin`；内置桥会在注册前内联引用。
 - **两条桥都会清理环境**：名字匹配 `KEY/PASSWORD/SECRET/TOKEN` 的继承变量与 `DSH_*` 会被丢弃，**只有**你在 `env` 里显式写下的变量会传给 REA；引擎变量（`GHIDRA_INSTALL_DIR`、`HOPPER_LAUNCHER_PATH`、`REA_IDA_MCP_CONFIG`）不属于被清理的模式，照常生效。
-- 预设的子插件列表是**完全替换式**的：本文件的列表是标准预设的快照，DSH 升级后若标准预设新增插件，需要手动同步过来。
+- 预设的子插件列表是**完全替换式**的：本文件的列表是标准预设的快照，DSH 升级后若标准预设新增插件，需要手动同步过来。包**改名**同样算漂移，而且更致命——那一行会解析失败，预设注册表因此拒绝整个挂载（表现为「逆向模式」消失），所以升级后先跑 `npm run check:rows`。
 - REA 自身可能提示结果超出 stdio 传输预算，此时用 `export_evidence_bundle` 或 REA CLI 取回：`npx -y rea-agents@latest <command>`（工具前缀依桥而定：官方桥 `mcp__rea__`，内置桥 `rea__`）。
 - 工具名与 `version` 绑定；内置桥下未知名字只告警并跳过，官方桥下工具表由 REA 的 `tools/list` 决定。
 

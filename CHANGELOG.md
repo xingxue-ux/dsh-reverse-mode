@@ -3,6 +3,58 @@
 本文件格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.7] - 2026-12-16
+
+适配 **DeepSeek Harness `0.3.0-rc.2`**（桌面版 Electron 宿主）。同一份交付的 `standard`
+预设与 `0.3.0-rc.3`（WSL 侧 npm 安装）逐字节相同，两个版本都验证过。
+
+这次不只是"再抄一遍快照"：旧快照里有一行在新版**根本不存在**，所以「逆向模式」在升级后
+是挂不上的。
+
+### Fixed
+
+- **预设快照漂移导致整个预设挂载失败**：`standard` 在 `0.2.3-alpha.2`（升级指南
+  `office-tools-renamed-document`）把 `@deepseek-ai/dsh-tool-office` 改名为
+  `@deepseek-ai/dsh-tool-document`，并新增 `@deepseek-ai/dsh-tool-cordis`
+  （`cordis_inspect`）。旧快照仍写 `tool-office`，该行模块解析失败 →
+  预设注册表拒绝整个 mount → 升级后逆向模式不可用（实测：升级后的桌面进程表里
+  **没有任何 `rea-agents` 子进程**）。
+  已重新取 `standard` 的 `plugins` 原文（**24 行**）+ 追加唯一 `rea-bridge` 行（**25 行**）。
+- **快照守卫改为逐行比对**（`test/preset.test.mjs`）：原来对整段数组做 `deepEqual`，
+  长度一变就停在第一条断言，看不出到底哪一行漂了。现在逐行比对并指名漂移的行号与 `id`；
+  唯一的**有意偏离**（`tool-fs: applyPatch: false`）写成显式允许表，并断言该允许项在
+  新版 `standard` 里仍然存在（允许表变陈旧也会失败）。`applyPatch` 自 `0.2.3-alpha.2`
+  起默认跟随 `edit`，所以这条 override 现在是真正生效的：逆向模式保持 edit-only 工具面，
+  不随 `standard` 多出 `apply_patch`。
+
+### Added
+
+- **`engines.dsh: ">=0.3.0-rc.2 <0.4.0-0"`**：本预设是 `standard` 的快照，与 DSH 版本强
+  绑定；不匹配时宁可由插件管理器明确拒绝（`incompatible-version`），也不要挂上缺行的预设。
+  `engines.dsh` 存在时它单独决定兼容性，`engines.node` 仍然只管 Node。
+- **`npm run check:rows`**（`scripts/check-rows.mjs`）：把预设 25 行的包名按启动器的
+  搜索路径逐个解析，指名解析不到的必需行（退出码 1）。只解析、不 import；`js-yaml`
+  从安装里借，本包仍然零运行时依赖。桌面版的 DSH 在 `app.asar` 里，需用
+  `ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>"` 跑。这条命令把本次事故变成
+  一条可复现的检查，而不是靠"记得同步快照"。
+
+### Verified
+
+- `npm test` **51 例全绿**（DSH `0.3.0-rc.3`，WSL，node v22.23.2）；`preset` 4 例现在真的
+  在逐行比对 25 行。
+- **`0.3.0-rc.2` 桌面版逐行解析**：用运行中 Electron 的 node 解析
+  `presets/reverse.patch.yml` 全部 25 行（含 `!!js` 标量）→ **0 个未解析**；对同一路径的
+  HEAD 版本做对照 → **1 个**（`@deepseek-ai/dsh-tool-office`），即升级后挂不上的原因。
+- 升级指南 `v0.2.2-rc.3` → `v0.3.0-rc.1` 逐项核对（`system-prompt-integrations`、
+  `tool-registry-roots`、`office-tools-renamed-document`、`apply-patch-default-on`、
+  `loader-entry-validation`、`upstream-skills-base-row` 等）：本插件用到的
+  `ctx.tools.register(definition)`、`ctx.systemPrompt.section()` /
+  `getSectionOrder('TEAM_POLICY')`、`ctx.effect`、`ctx.plugin`，以及官方桥的
+  `transport` / `serverName` / `command` / `args` / `env` / `toolCallTimeoutMs` /
+  `failOnStartupError` / `reconnect` **签名未变**；`ToolDefinition` 仍是
+  `name` / `description` / `parameters` / `output.{schema,render}` / `timeoutMs` /
+  `execute`。因此 `lib/` 无需改动。
+
 ## [0.3.6] - 2026-11-16
 
 适配 **DeepSeek Harness `0.2.2-rc.3`**（原为 `0.2.2-rc.1`）。

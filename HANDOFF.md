@@ -4,8 +4,12 @@
 判断改动是否生效、在真机上验证、并决定后续路线。
 
 - 仓库：`dsh-reverse-mode`（开源，MIT，见 `NOTICE.md` 溯源）
-- 版本：`0.3.6`，变更记录见 [CHANGELOG.md](CHANGELOG.md)
-- 唯一的现实使用场景：**DeepSeek Harness（DSH）** 的 `web` profile，预设「逆向模式」
+- 版本：`0.3.7`，变更记录见 [CHANGELOG.md](CHANGELOG.md)
+- 适配基线：DSH `0.3.0-rc.2`（桌面版 Electron 宿主）与 `0.3.0-rc.3`（WSL npm 安装）；
+  两版交付的 `standard` 预设逐字节相同，`package.json` 的 `engines.dsh` 是
+  `>=0.3.0-rc.2 <0.4.0-0`
+- 唯一的现实使用场景：**DeepSeek Harness（DSH）** 的 `web`（WSL）与 `desktop`
+  （Electron）profile，预设「逆向模式」；本机两个 profile 都用 `link:` 指向同一份仓库
 
 ---
 
@@ -58,7 +62,10 @@ sampling 且更需要官方桥的能力，可显式设 `bridge: official`。两�
 2. **预设的子插件列表是完全替换式（不 merge）。**
    `presets/reverse.patch.yml` 是 `@deepseek-ai/dsh-web-app` 里 `standard` 预设的
    **快照 + 1 行**。DSH 升级后若 `standard` 增删插件，本文件不会自动跟随；
-   `test/preset.test.mjs` 会因为"两列表长度差不是 1"而失败，正好当提醒。
+   `test/preset.test.mjs` 会**逐行**比对并指名漂移的 `id`（0.3.7 起；此前只报长度差），
+   正好当提醒。**这一行漂移不是洁癖问题**：改名的包（如 0.3.x 的 `tool-office` →
+   `tool-document`）在宿主里不存在，该行解析失败会让注册表拒绝**整个** mount，
+   表现为"升级后逆向模式不能用"。
 
 3. **cordis 的服务访问必须声明 `inject`，否则直接抛错。**
    未声明时抛 `cannot get property "X" without inject`（cordis `ReflectService.handler`
@@ -80,12 +87,13 @@ sampling 且更需要官方桥的能力，可显式设 `bridge: official`。两�
 
 | 文件 | 职责 | 改动前注意 |
 |---|---|---|
-| `presets/reverse.patch.yml` | `insert` 出 `@deepseek-ai/dsh-agent-preset` 声明：`id: reverse-engineering`、`name: 逆向模式`、`order: 5`、`plugins: [standard 全套… , rea-bridge]` | 子列表是快照，见机制 2；`rea-bridge` 行的 `config` 是唯一常规调参点 |
+| `presets/reverse.patch.yml` | `insert` 出 `@deepseek-ai/dsh-agent-preset` 声明：`id: reverse-engineering`、`name: 逆向模式`、`order: 5`、`plugins: [standard 全套 24 行… , rea-bridge]` = 25 行 | 子列表是快照，见机制 2；`rea-bridge` 行的 `config` 是唯一常规调参点；**唯一的行内偏离**是 `tool-fs: applyPatch: false`（`test/preset.test.mjs` 的允许表里点名，别再手加第二处） |
 | `lib/index.js` | 预设子插件本体：配置解析、模式提示段注册、**桥选择（官方 / 内置）**、REA 启动、目录筛选、`*__*` 注册、结果渲染、连接后环境自检、teardown | `inject` / teardown 是机制 3、4 的落点，别删注释；`apply` 现在是 **async**（要先 `await loadOfficialBridge()`），但提示段在 await **之前**注册；官方桥的 teardown 单独一个 effect |
 | `lib/official-bridge.js` | 运行时解析宿主自带的 `@deepseek-ai/dsh-mcp-client`：多锚点 `createRequire`、`chooseBridge()` 选择策略、`isUnfiltered()`、`harnessDshRoot()` / `sameInstallation()` 来源校验、`diagnostics` 输出 | **永不抛错**（任何失败都返回 null → 回退内置桥）；`auto` 只在 `tools: all/null` 时选官方桥——否则会把 9 个工具放大到 170；**来源校验在 `import()` 之前**，跨安装的包不会被执行；改锚点/校验先改 `test/official-bridge.test.mjs` |
 | `lib/schema.js` | `inlineSchemaRefs()`：把本地 `$defs`/`definitions` 递归内联进 `properties`（含兄弟字段合并、循环/未解析降级为 `{type:'object'}`），`hasRefs()` 供测试断言 | **这是 400 的修复点**：pi-ai 的非 strict 投影只保留 `{type, properties, required}`；任何用 `$ref` 的新工具都必须经过它 |
 | `lib/environment.js` | 环境自检：解析 REA 自带 `rea doctor` 的 JSON（`--filter-output` 降体积）、本地回退探测、报告渲染、模式提示附加段 | **只读**：不安装、不写文件、不因缺引擎而失败；`summarizeDoctor` / `probeLocal` / `renderEnvironmentReport` / `buildEnvironmentNote` 是纯函数，改判定逻辑先改测试 |
 | `scripts/doctor.mjs` | `npm run doctor` 的 CLI：中文报告 + `--json` / `--local` / `--strict` / `--runner` / `--version` / `--timeout` | 默认退出码 0（引导用途）；`--strict` 才会因无引擎返回 1 |
+| `scripts/check-rows.mjs` | `npm run check:rows`：把预设 25 行里的每个包名按启动器的搜索路径（`DSH_INSTALL_DIR` / 各 profile 的 `node_modules` / 共享 link farm / 从 farm 反查到的安装目录）逐个解析，指名解析不到的必需行 | **只解析、不 import**；`js-yaml` 从安装里借（本包仍零依赖）；`disabled: !!js …` 的行解析不到只算 skip；桌面版必须用 `ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>"` 跑（asar 只有它的 node 能读） |
 | `lib/catalog.js` | 层级目录：`ENTRY_TOOLS`(9) / `NAVIGATE_TOOLS`(**30**) / `ANALYZE_TOOLS`(17)、`TIERS`、`DEFAULT_TOOLS`、`USAGE_NOTE` | **上游 v0.1 逐字复制**（⚠ 上游 v0.2 已把该文件删成 5 行 `legacy v0.1 tier catalog removed`；见第 9.13 条）；只有内置桥会用它 |
 | `lib/guidance.js` | 「逆向模式」`systemPrompt` 段文本（`REVERSE_MODE_SECTION = 'reverse-mode:policy'`，`interpolate: false`）；第 2 参数是环境报告，第 3 参数是**实际工具前缀**（`mcp__rea__` / `rea__`） | 文本里**不要**写 `{{...}}`（即使 interpolate=false，也保持习惯），并保持"证据/边界"两段；前缀必须跟着实际挂载的桥。边界段（0.3.2 起）明确：**授权归使用者、不要求自证**，**本机流量观测/协议分析在范围内**，限制只来自宿主沙箱/审批与目标软件授权——改这段时同步改 `test/bridge.test.mjs` 里对应的三条断言 |
 | `lib/mcp-stdio.js` | **内置桥**：零依赖 MCP stdio 客户端：`initialize`、`tools/list` 游标分页、`tools/call`、AbortSignal 取消、超时、SIGTERM→SIGKILL 关闭、拒绝服务端发起的请求 | 见第 4 节；`clientVersion` 由 `index.js` 从 `package.json` 注入；官方桥解析不到时它就是唯一路径 |
@@ -234,7 +242,9 @@ npm run session:log -- <session.v4.jsonl.zstd> --tools   # 事后核查某个会
 需要引擎时按输出的 `env` 片段改 preset 行即可。
 
 `npm test` 当前 **51 例**：bridge 11 + schema 9 + environment 11 + official-bridge 13 + preset 4 +
-cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip）。
+cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip）。`preset` 的 4 例里，
+第二例现在**逐行**比对 25 行并允许表中唯一一条 `tool-fs` override；想确认某一行是不是
+真的漂了，看它报的 `row N ("id")` 即可。
 
 **改动生效规则（本 profile 的硬约束）**：
 
@@ -266,20 +276,20 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
 
 ---
 
-## 8. 环境事实（本机，2026-10-13）
+## 8. 环境事实（本机，2026-12-16 复核）
 
 | 项 | 值 |
 |---|---|
-| 平台 | WSL2，Linux 6.18.33.2-microsoft-standard-WSL2，x86_64 |
-| Node | v22.23.2（`~/.nvm/versions/node/v22.23.2`） |
+| 平台 | 两套并存：WSL2（Linux 6.18.33.2-microsoft-standard-WSL2，x86_64）与 Windows 11 |
+| Node | WSL：v22.23.2（`~/.nvm/versions/node/v22.23.2`，`npm test` 用这个）；Windows 桌面宿主：Electron 44.11.5 内置 node **v24.22.3**（`ELECTRON_RUN_AS_NODE=1` 可当 node 用） |
 | 包管理器 | pnpm 11.21.0（本机为 Windows 侧安装、经 WSL 调用；`dsh plugin` 会复用它） |
-| DSH profile | `~/.dsh/profiles/web` |
-| 本包安装方式 | `~/.dsh/profiles/web/package.json` 里 `"dsh-reverse-mode": "link:<repo>"`，并在 `dsh.profile.bundles` 末尾（插件管理器自动选中）；`node_modules/dsh-reverse-mode` 是指向本仓库的符号链接 |
-| DSH 全局安装 | `~/.nvm/versions/node/v22.23.2/lib/node_modules/@deepseek-ai/dsh`（版本 `0.2.0-rc.2`） |
+| DSH profile | WSL `~/.dsh/profiles/web`；Windows 桌面 `C:\Users\<user>\.dsh\profiles\desktop` |
+| 本包安装方式 | 两个 profile 的 `package.json` 都是 `"dsh-reverse-mode": "link:<repo>"`，并在 `dsh.profile.bundles` 里（插件管理器自动选中）；`node_modules/dsh-reverse-mode` 是指向本仓库的符号链接 |
+| DSH 安装 | WSL：`~/.nvm/versions/node/v22.23.2/lib/node_modules/@deepseek-ai/dsh`（**0.3.0-rc.3**）；Windows：`…\Programs\DeepSeek Harness\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh`（**0.3.0-rc.2**，asar，普通 node/glob/grep 进不去，要用 `ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>"`） |
 | 分析引擎 | **未安装** Hopper / Ghidra / IDA；`JAVA_HOME=~/.local/jdk-21.0.2` 已就绪（Ghidra 12.1.x 的前置条件） |
 | 网络 | 需要 `https_proxy` 才能访问 npm registry / GitHub（本机指向本地代理） |
 | REA npx 缓存 | 已有 `rea-agents@6.4.0`，`~/.npm/_npx/*/node_modules/.bin/rea` |
-| 官方桥（0.3.0 起默认） | `@deepseek-ai/dsh-mcp-client@0.2.0-rc.2`；`~/.dsh/profiles/node_modules/@deepseek-ai/*` 是**指向 DSH 安装目录的符号链接**，所以 `createRequire('~/.dsh/profiles/noop.js')` 解析到的是 `<dsh>/node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js`（宿主那一份）；其 `inject` 只有 `tools`，所以在预设 scope 内挂载安全 |
+| 官方桥 | `@deepseek-ai/dsh-mcp-client` 随宿主版本（WSL `0.3.0-rc.3` / 桌面 `0.3.0-rc.2`）；`~/.dsh/profiles/node_modules/@deepseek-ai/*` 是**指向 DSH 安装目录的符号链接**，所以 `createRequire('~/.dsh/profiles/noop.js')` 解析到的是宿主那一份；其 `inject` 只有 `tools`，所以在预设 scope 内挂载安全。`test/official-bridge.test.mjs` 打印的 `resolved 0.3.0-rc.3 from …` 就是这条链路 |
 | git / gh | WSL 无 `gh`，Windows 侧有 `C:\Program Files\GitHub CLI\gh.exe`（2.97.0，已登录 `xingxue-ux`；含 `workflow` scope） |
 | 仓库工作副本 | Windows E: 盘，WSL 挂载点 `/mnt/e` 下，**路径含空格**（引用时要加引号）。该文件系统是 drvfs：所有文件权限都是 777，git 里务必先 `core.fileMode false` |
 
@@ -288,7 +298,10 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
 ## 9. 已知限制与风险
 
 1. **`standard` 预设漂移**：升级 DSH 后需手工把 `standard` 新增行同步进
-   `presets/reverse.patch.yml`（`npm test` 的 preset 用例会提醒）。
+   `presets/reverse.patch.yml`（`npm test` 的 preset 用例会按行提醒）。0.3.7 的教训：
+   包**改名**同样算漂移，而且更致命 —— 旧行解析不到会让整个预设挂不上，表面现象却是
+   "升级后逆向模式没反应"。改动后用第 8 节写的 Electron-as-node 跑一遍
+   `presets/reverse.patch.yml` 的逐行解析，能直接看到是哪个包没了。
 2. **层级语义（已决定：与本 fork 基线一致）**：`resolveAllowed()` 直接取 `TIERS[selector]`，
    `navigate` / `analyze` 是**替换**而非累加；`lib/catalog.js` 的注释仍沿用上游 v0.1 的
    "Adds …" 累加表述。经确认**先不改**：保持替换语义、不重写 `catalog.js`。
@@ -385,6 +398,20 @@ cordis-mount 3（其中官方桥真实挂载 1 例，解析不到时自动 skip�
       真机验证注册 170 个 `mcp__rea__*` 工具、dispose 后无残留；`npm test` 35 例全绿。
 - [x] **文档成本口径更正**：README / HANDOFF / CHANGELOG 里 `entry`/`all` 的 token 数改成
       模型可见口径（~2.8k / ~108k），并更正 `NAVIGATE_TOOLS` 30、策展并集 56。
+- [x] **0.3.7 适配 DSH `0.3.0-rc.2`（桌面）/ `0.3.0-rc.3`（WSL）**（2026-12-16）：
+      `standard` 在 `0.2.3-alpha.2` 把 `tool-office` 改名 `tool-document` 并新增
+      `tool-cordis`；旧快照仍引用已不存在的 `@deepseek-ai/dsh-tool-office`，于是升级后
+      **整个预设挂不上**（桌面版进程表里没有任何 `rea-agents` 子进程）。已重新快照为
+      24 + 1 = **25 行**；`preset.test.mjs` 改为逐行比对并带
+      `tool-fs: applyPatch: false` 允许表；`package.json` 加
+      `engines.dsh: ">=0.3.0-rc.2 <0.4.0-0"`（插件管理器实测接受，未报
+      `incompatible-version`）。
+      验证：WSL `0.3.0-rc.3` 上 `npm test` 51 例全绿；桌面 `0.3.0-rc.2` 上 25 行全部
+      解析成功，而同一路径的 HEAD 版本有 1 个未解析（`@deepseek-ai/dsh-tool-office`），
+      正好复现"升级后预设挂不上"的原因。
+      升级指南 `v0.2.2-rc.3` → `v0.3.0-rc.1` 逐项核对，`lib/` 无需改动（见 CHANGELOG）。
+      ⚠ 预设子插件列表变化**不随 HMR 生效**，桌面版要重启一次才会真正换上
+      `tool-document` 行。
 - [x] **0.3.6 适配 DSH `0.2.2-rc.3`**（2026-11-16）：
       `standard` 新增 `tool-office`、`skill-filesystem` 加 `customSkillDirs`、
       `tool-subagent-control` 加 `interrupt: false`；已重新快照（24 行）。
@@ -559,6 +586,31 @@ GH="/mnt/c/Program Files/GitHub CLI/gh.exe"   # gh 2.97.0
 - `npm run test:live`（官方桥 + 真 REA，预设配置）：170 工具 / 436.6 kB 模型可见，
   `after dispose: 0 tools remain`，退出码 **0**。
 
+**0.3.7 适配 DSH `0.3.0-rc.2`（本机实测，2026-12-16）**
+
+- 症状：桌面版升级后，进程表里**没有任何 `rea-agents` 子进程**
+  （`Get-CimInstance Win32_Process | ? CommandLine -match 'rea-agents'` 只匹配到自己那条
+  查询命令）——即 `rea-bridge` 行根本没有挂上。
+- 根因：`presets/reverse.patch.yml` 的 `tool-office` 行写的是
+  `@deepseek-ai/dsh-tool-office`，而 `0.3.0-rc.2` 的 `@deepseek-ai/` 下只有
+  `dsh-tool-document`（`0.2.3-alpha.2` 改名）。该行模块解析失败 → 预设注册表拒绝
+  **整个** mount。
+- 逐行解析（`ELECTRON_RUN_AS_NODE=1 "<DeepSeek Harness.exe>"` 读 `app.asar` 内的包树）：
+  - 修复后：`25 rows, 22 distinct packages, 0 unresolved`（新 `tool-cordis` /
+    `tool-document` 都在，`tool-office` 已去掉）；
+  - 同一脚本跑 HEAD 版本的 patch：`24 rows, 21 distinct packages, 1 unresolved`
+    → `FAIL tool-office @deepseek-ai/dsh-tool-office`。
+- `plugin_manager list_bundles`：`dsh-reverse-mode` 显示 `0.3.7`、`enabled: true`、
+  **无 `error`** —— `engines.dsh: ">=0.3.0-rc.2 <0.4.0-0"` 被 `0.3.0-rc.2` 接受
+  （同一列表里 `dsh-plugin-everything`、`@guowenzhang/dsh-better-sidebar` 仍因各自的
+  旧范围报 `incompatible-version`，可作对照）。
+- WSL `0.3.0-rc.3`：`npm test` 51 例全绿，`preset` 第二例逐行比对 25 行通过。
+- ⚠ 桌面版需要**重启一次**才会重新组合预设（子插件列表不随 HMR 生效）。本会话跑在旧的
+  组合里，因此上面的进程判据在重启前仍是"没有 REA 子进程"；重启后应能看到
+  `npm exec rea-agents@6.4.0 mcp`。`cordis_inspect` 的
+  `Config.listConfigs(name: 'dsh-reverse-mode')` 返回 0 条这一点**不能单独当判据**
+  （预设子插件是否进入该列表未经验证），以进程与日志为准。
+
 ---
 
 ## 12. 常用命令速查
@@ -587,6 +639,11 @@ ps -eo pid,ppid,etime,cmd | grep -E 'rea-agents|\.bin/rea' | grep -v grep
 # 本包在 profile 里的安装形态
 cat ~/.dsh/profiles/web/package.json | python3 -m json.tool | grep -A2 reverse
 ls -la ~/.dsh/profiles/web/node_modules/dsh-reverse-mode
+
+# 预设行的每个包在当前安装里是否真的能解析（0.3.7 新增；两个环境各跑一次）
+npm run check:rows
+# 桌面版：DSH 装在 app.asar 里，只有 Electron 的 node 读得进去
+ELECTRON_RUN_AS_NODE=1 "/c/Program Files/.../DeepSeek Harness.exe" scripts/check-rows.mjs
 
 # 提交前：个人路径 / 凭据扫描（应无输出，或只剩文档里的占位符）
 grep -rnE '/(home|Users)/[A-Za-z0-9_.-]+/|sk-[A-Za-z0-9]{8}|api[_-]?key' --include='*' . \

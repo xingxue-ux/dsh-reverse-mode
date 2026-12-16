@@ -85,6 +85,17 @@ test('the patch declares exactly one preset row', () => {
   assert.ok(Array.isArray(row.config.plugins))
 })
 
+/**
+ * The complete allow-list of deliberate deviations from the shipped snapshot.
+ *
+ * `tool-fs` pins `applyPatch: false` because this preset keeps its historical
+ * edit-only surface: since DSH `0.2.3-alpha.2` the shipped `standard` preset
+ * inherits `apply_patch` from `edit`, which this row opts out of. Everything
+ * else must stay a verbatim copy of `standard`, so nothing is added here
+ * without a documented reason.
+ */
+const OVERRIDES = { 'tool-fs': { config: { applyPatch: false } } }
+
 test('the child list is standard plus one REA bridge row', () => {
   const standardPreset = standardRows.find((row) => row.id === 'preset-standard')
   assert.ok(standardPreset !== undefined, 'the shipped standard preset is present')
@@ -95,7 +106,22 @@ test('the child list is standard plus one REA bridge row', () => {
     expectedStandard.length + 1,
     'exactly one row is added to the standard child list',
   )
-  assert.deepEqual(rows.slice(0, expectedStandard.length), expectedStandard, 'standard rows are unchanged')
+
+  // Row by row, so a rename, a reorder or a changed config names the drifted
+  // row instead of dumping two long lists.
+  expectedStandard.forEach((expected, index) => {
+    const override = OVERRIDES[expected.id]
+    const wanted = override === undefined ? expected : { ...expected, ...override }
+    assert.deepEqual(
+      rows[index],
+      wanted,
+      `row ${index} ("${String(expected.id)}") must match the shipped standard preset`,
+    )
+  })
+
+  // A stale allow-list would silently hide a row the shipped preset dropped.
+  const stale = Object.keys(OVERRIDES).filter((id) => !expectedStandard.some((row) => row.id === id))
+  assert.deepEqual(stale, [], 'every allow-listed override still exists in the shipped preset')
 
   const bridge = rows[rows.length - 1]
   assert.equal(bridge.id, 'rea-bridge')

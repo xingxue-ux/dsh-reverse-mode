@@ -7,6 +7,13 @@
 #
 # NOTE: a preset's child list is a complete replacement, never merged. When
 # the shipped `standard` preset gains a row, copy it here too.
+#
+# Snapshot provenance: the shipped `standard` preset of DSH 0.3.0-rc.2 (24
+# children), which is byte-identical to 0.3.0-rc.3. `test/preset.test.mjs`
+# compares the two lists and fails on any drift.
+#
+# The one deliberate deviation is `tool-fs`'s `applyPatch: false` (explained on
+# that row); the test allow-lists exactly that override.
 - insert:
     - id: preset-reverse-engineering
       name: '@deepseek-ai/dsh-agent-preset'
@@ -35,7 +42,10 @@
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
-              # Set false to drop the apply_patch tool beside edit.
+              # Since DSH 0.2.3-alpha.2 `applyPatch` defaults to the value of
+              # `edit`, so the shipped `standard` preset now offers apply_patch.
+              # This preset keeps its historical edit-only surface, so the
+              # schema budget stays on the RE tools; `edit` still covers edits.
               applyPatch: false
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
@@ -133,10 +143,12 @@
             config:
               fetch: true
               searchTimeoutMs: 60000
+          - id: tool-cordis
+            name: '@deepseek-ai/dsh-tool-cordis'
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
-          - id: tool-office
-            name: '@deepseek-ai/dsh-tool-office'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
           - id: tool-plugin-manager
             name: '@deepseek-ai/dsh-plugin-manager/tools'
             disabled: !!js "!ctx.get('profileContext')"
